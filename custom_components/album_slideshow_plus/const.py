@@ -464,6 +464,33 @@ DEFAULT_GROUP_SIMILAR = True
 DEFAULT_SIMILAR_WINDOW_SECONDS = 30
 MIN_SIMILAR_WINDOW_SECONDS = 2
 MAX_SIMILAR_WINDOW_SECONDS = 600
+# Card transitions, chosen on the device (select "Transition") and played
+# by album-slideshow-plus-card in the browser. Keep in step with
+# ANIMATED_TRANSITIONS in www/album-slideshow-plus-card.js.
+SLIDE_TRANSITION_OPTIONS = [
+    "random",
+    "none",
+    "fade",
+    "dip-to-black",
+    "blur",
+    "zoom",
+    "zoom-out",
+    "slide-left",
+    "slide-right",
+    "slide-up",
+    "slide-down",
+    "wipe-left",
+    "wipe-right",
+    "wipe-up",
+    "wipe-down",
+    "circle",
+    "split",
+    "flip",
+]
+DEFAULT_SLIDE_TRANSITION = "random"
+DEFAULT_SLIDE_TRANSITION_MS = 600
+MIN_SLIDE_TRANSITION_MS = 100
+MAX_SLIDE_TRANSITION_MS = 5000
 # How alike two snaps must look to count as one moment.
 SIMILAR_MATCH_OPTIONS = ["strict", "balanced", "loose"]
 DEFAULT_SIMILAR_MATCH = "balanced"

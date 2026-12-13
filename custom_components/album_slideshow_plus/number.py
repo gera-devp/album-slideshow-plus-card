@@ -14,6 +14,8 @@ from .const import (
     MAX_STORY_WINDOW_HOURS,
     MAX_SIMILAR_WINDOW_SECONDS,
     MIN_SIMILAR_WINDOW_SECONDS,
+    MIN_SLIDE_TRANSITION_MS,
+    MAX_SLIDE_TRANSITION_MS,
 )
 from .coordinator import AlbumCoordinator
 from .store import SlideshowStore
@@ -56,6 +58,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_e
         _StoreNumber(
             entry, store, "similar_window_seconds", "Similar shot window", "mdi:camera-burst",
             MIN_SIMILAR_WINDOW_SECONDS, MAX_SIMILAR_WINDOW_SECONDS, unit="s",
+        ),
+        _StoreNumber(
+            entry, store, "slide_transition_ms", "Transition time", "mdi:timer-outline",
+            MIN_SLIDE_TRANSITION_MS, MAX_SLIDE_TRANSITION_MS, unit="ms",
         ),
     ]
     # Only providers that can surface videos get the video-length setting.

@@ -26,6 +26,7 @@ from .const import (
     NEW_WINDOW_OPTIONS,
     NEW_DETECT_OPTIONS,
     SIMILAR_MATCH_OPTIONS,
+    SLIDE_TRANSITION_OPTIONS,
 )
 from .store import SlideshowStore
 
@@ -70,6 +71,12 @@ async def async_setup_entry(
             _StoreSelect(
                 entry, store, "similar_match", "Similar shot match",
                 "mdi:tune-variant", SIMILAR_MATCH_OPTIONS,
+            ),
+            # Not "transition": that unique ID belonged to a server-side
+            # transition entity long since removed (see __init__ cleanup).
+            _StoreSelect(
+                entry, store, "slide_transition", "Transition",
+                "mdi:transition", SLIDE_TRANSITION_OPTIONS,
             ),
         ]
     )

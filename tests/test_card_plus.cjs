@@ -181,3 +181,120 @@ test("editor writes only non-default Plus options", () => {
   assert.equal(written.sleep_screen, undefined);
   assert.equal(written.burn_in_shift, 6);
 });
+
+// --- Transitions (1.3.0) ---------------------------------------------------
+
+const ANIMATED = vm.runInContext("ANIMATED_TRANSITIONS", context);
+
+test("the card and the device offer the same transitions", () => {
+  const constPy = fs.readFileSync(path.join(__dirname, "../custom_components/album_slideshow_plus/const.py"), "utf8");
+  const block = constPy.slice(constPy.indexOf("SLIDE_TRANSITION_OPTIONS = ["), constPy.indexOf("]", constPy.indexOf("SLIDE_TRANSITION_OPTIONS = [")));
+  const device = [...block.matchAll(/"([a-z-]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(device, ["random", "none", ...ANIMATED]);
+  const editorEffects = [...vm.runInContext("EFFECT_OPTIONS", context).map((o) => o.value)];
+  assert.deepEqual(editorEffects, [...ANIMATED]);
+});
+
+test("every effect has enter, show and exit poses", () => {
+  const styles = card()._transitionStyles();
+  for (const effect of ANIMATED) {
+    for (const pose of ["enter", "show", "exit"]) {
+      assert.ok(styles.includes(`.layer.t-${effect}.${pose}`), `${effect} ${pose}`);
+    }
+  }
+});
+
+test("Device setting follows the camera's transition and time", () => {
+  const instance = card();
+  assert.equal(instance._config.transition, "auto");
+  assert.equal(instance._config.duration, null);
+  const attrs = { transition: "circle", transition_duration_ms: 1200 };
+  assert.equal(instance._pickTransition(attrs), "circle");
+  assert.equal(instance._durationMs(attrs), 1200);
+  // Missing or unknown values fall back to Random and 600 ms.
+  assert.ok(ANIMATED.includes(instance._pickTransition({ transition: "spin" })));
+  assert.equal(instance._durationMs({}), 600);
+  // The card's own choice wins over the device's.
+  const own = card({ transition: "Wipe-Up", duration: 900 });
+  assert.equal(own._pickTransition(attrs), "wipe-up");
+  assert.equal(own._durationMs(attrs), 900);
+  assert.throws(() => card({ transition: "spin" }), /unknown transition/);
+});
+
+test("Random picks only the chosen effects and never the same twice running", () => {
+  const instance = card({ transition: "random", transitions: ["fade", "Flip", "bogus"] });
+  assert.deepEqual([...instance._config.transitions], ["fade", "flip"]);
+  let last = null;
+  for (let i = 0; i < 40; i += 1) {
+    const pick = instance._pickTransition({});
+    assert.ok(pick === "fade" || pick === "flip");
+    assert.notEqual(pick, last);
+    last = pick;
+  }
+  // A device set to Random uses the card's chosen effects too.
+  const auto = card({ transitions: ["split"] });
+  assert.equal(auto._pickTransition({ transition: "random" }), "split");
+  // None chosen: all effects.
+  const all = new Set();
+  const any = card({ transition: "random" });
+  for (let i = 0; i < 400; i += 1) all.add(any._pickTransition({}));
+  assert.equal(all.size, ANIMATED.length);
+});
+
+test("a swap plays the transition at the resolved duration", () => {
+  const instance = card();
+  const els = { a: fakeElement(), b: fakeElement(), "blur-a": fakeElement(), "blur-b": fakeElement(), stage: fakeElement() };
+  instance.shadowRoot = { getElementById: (id) => els[id] || null };
+  instance._renderCaptions = () => {};
+  instance._hass.states = { "camera.test": { attributes: { transition: "flip", transition_duration_ms: 1500 } } };
+  instance._showing = "a";
+  instance._performSwap("one.jpg", "cover", false, null);
+  instance._performSwap("two.jpg", "cover", false, null);
+  assert.equal(els.stage.props.get("--t-dur"), "1500ms");
+  assert.ok(els.b.classList.contains("t-flip") && els.b.classList.contains("show"));
+  assert.ok(els.a.classList.contains("t-flip") && els.a.classList.contains("exit"));
+});
+
+test("new cards follow the device, and the editor keeps only real choices", () => {
+  assert.deepEqual(Object.keys(Card.getStubConfig({ states: { "camera.album_slideshow_plus_x": {} }, entities: {} })).sort(), ["entity", "type"]);
+  const editor = Object.create(Editor.prototype);
+  editor._config = { type: "custom:album-slideshow-plus-card", entity: "camera.test" };
+  editor._siblings = null;
+  let written = null;
+  editor.dispatchEvent = (event) => { written = event.detail.config; };
+  const save = (value) => editor._valueChanged({ stopPropagation() {}, detail: { value: { entity: "camera.test", ...value } } });
+  save({ transition: "auto", transitions: ["flip", "fade"], duration: undefined });
+  assert.equal(written.transition, undefined);
+  assert.deepEqual([...written.transitions], ["fade", "flip"]);
+  assert.equal(written.duration, undefined);
+  save({ transition: "random", transitions: [...ANIMATED], duration: 800 });
+  assert.equal(written.transition, "random");
+  assert.equal(written.transitions, undefined);
+  assert.equal(written.duration, 800);
+});
+
+test("the editor shows and sets the device's transition", () => {
+  const editor = Object.create(Editor.prototype);
+  const calls = [];
+  editor._hass = {
+    states: {
+      "select.x_transition": { state: "circle", attributes: { options: ["random", "none", "circle"] } },
+      "number.x_transition_time": { state: "900", attributes: { min: 100, max: 5000, step: 1 } },
+    },
+    callService: (...args) => calls.push(args),
+  };
+  editor._siblings = { slide_transition: "select.x_transition", slide_transition_ms: "number.x_transition_time" };
+  const names = editor._liveSchema().map((item) => item.name);
+  assert.ok(names.includes("live_slide_transition") && names.includes("live_slide_transition_ms"));
+  const select = editor._liveSchema().find((item) => item.name === "live_slide_transition");
+  assert.equal(select.selector.select.options.find((o) => o.value === "circle").label, "Circle (opens from the centre)");
+  const data = editor._liveDataFromStates();
+  assert.equal(data.live_slide_transition, "circle");
+  assert.equal(data.live_slide_transition_ms, 900);
+  editor._applyLive("slide_transition", "flip");
+  editor._applyLive("slide_transition_ms", "1200");
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)), [
+    ["select", "select_option", { entity_id: "select.x_transition", option: "flip" }],
+    ["number", "set_value", { entity_id: "number.x_transition_time", value: 1200 }],
+  ]);
+});

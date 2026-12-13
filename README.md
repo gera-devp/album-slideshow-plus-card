@@ -25,6 +25,7 @@ and the card is `custom:album-slideshow-plus-card`. Upstream docs in
 | **Story mode**: after a random photo, the next few shots from the same outing, in order | Integration | Immich Kiosk discussion #596 (batch/context grouping) |
 | **Sleep schedule**: hold the slideshow overnight; the card goes black or dim with a faint clock | Integration + card | Immich Kiosk `sleep_start`/`sleep_end`, photo-frame on/off times |
 | Show new photo / Show memory / Mark all as seen buttons and actions | Integration | Loop "until dismissed" |
+| **Transitions**: 16 effects, chosen on the card or from a **Transition** dropdown on the device (so a dashboard or automation can change it); Random can be limited to the effects you like | Card + integration | Pix-Star / Aura transition choice, WallPanel `image_animation_*` |
 | **Ken Burns** slow zoom and pan during each slide | Card | WallPanel `image_animation_ken_burns`, Immich Kiosk `image_effect`, ImmichFrame ImageZoom/ImagePan |
 | **Progress bar** for time left on the slide | Card | Immich Kiosk `show_progress_bar`, WallPanel |
 | **Burn-in protection**: captions move a few pixels every 2 minutes | Card | Immich Kiosk `burn_in_*`, WallPanel info box movement |
@@ -178,13 +179,64 @@ on screen stands for), `similar_groups`, `similar_shots_folded`,
   stops downloading. The card shows `sleep_screen: black` (default), `dim`
   or `none`, with a faint clock unless `sleep_clock: false`.
 
+## Transitions
+
+The card plays a transition each time the slide changes, in the browser
+(the integration only stores the choice, so it costs Home Assistant
+nothing).
+
+| Effect | What you see |
+|---|---|
+| Fade | Cross-fade |
+| Dip to black | The old photo darkens to black, then the new one brightens |
+| Blur dissolve | The old photo blurs away as the new one comes into focus |
+| Zoom | The new photo fades in while settling from a slight zoom |
+| Zoom out | The old photo grows past you and fades, uncovering the new one |
+| Slide left / right / up / down | The new photo pushes the old one off the screen |
+| Wipe left / right / up / down | The new photo is revealed over the old one from one edge |
+| Circle | The new photo opens out from the centre |
+| Split | The new photo opens from the centre line, like doors |
+| Flip | Both photos turn like a card (3D) |
+
+Plus **Random** (a different effect each slide, never the same twice
+running) and **None** (instant swap).
+
+**Choosing it:**
+
+* **On the device:** the **Transition** dropdown and **Transition time**
+  (100–5000 ms, default 600). Cards whose Transition is **Device setting**
+  (the default for new cards) follow them straight away, without a reload.
+  Put the dropdown on a dashboard, or change it from an automation (for
+  example a calmer Fade in the evening).
+* **On the card:** pick an effect (or Random / None) under **Appearance**
+  to fix it for that card only. A card's own Duration likewise overrides
+  the device's Transition time; leave it empty to follow the device.
+* **Random picks from:** tick the effects Random may use, for that card,
+  whether Random is chosen on the card or on the device. None ticked
+  means all of them.
+
+```yaml
+transition: auto            # auto (Device setting) | random | none | fade
+                            # | dip-to-black | blur | zoom | zoom-out
+                            # | slide-left | slide-right | slide-up
+                            # | slide-down | wipe-left | wipe-right
+                            # | wipe-up | wipe-down | circle | split | flip
+transitions: [fade, dip-to-black, circle, split]   # what Random uses
+duration: 900               # ms; leave out to follow the device
+```
+
+Cards added before 1.3.0 may have `transition: random` and
+`duration: 600` saved in their YAML; remove those lines (or pick **Device
+setting** in the editor) to follow the device. Blur dissolve and Flip are
+the heaviest effects on very low-power screens; Fade and the wipes are the
+lightest.
+
 ## Card options added
 
 ```yaml
 type: custom:album-slideshow-plus-card
 entity: camera.album_slideshow_plus_kj_photos
-transition: fade
-duration: 1200
+transition: auto         # follow the device's Transition (see above)
 aspect_ratio: 16/9
 motion: ken_burns        # none | ken_burns
 motion_zoom: 1.15        # 1.02 - 1.5
@@ -220,7 +272,8 @@ and sleep**. The spotlight, memories, story and sleep settings appear under
 `memories_every`, `story_length`, `story_window_hours`, `sleep_schedule`,
 `sleep_start`, `sleep_end`, `sleeping`, `slide_hold_seconds`,
 `slide_ends_at`, `group_similar_shots`, `similar_window_seconds`,
-`similar_match`, `similar_groups`, `similar_shots_folded`, `similar_shots`.
+`similar_match`, `similar_groups`, `similar_shots_folded`, `similar_shots`,
+`transition`, `transition_duration_ms`.
 
 ## Actions and events
 

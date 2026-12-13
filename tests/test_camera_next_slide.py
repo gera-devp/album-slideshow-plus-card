@@ -800,6 +800,8 @@ def test_every_store_setting_is_classified_for_history():
         # Album Slideshow Plus: album checks and the sleep schedule don't
         # change which photos play or how they look.
         "new_photo_check_minutes", "sleep_enabled", "sleep_start", "sleep_end",
+        # The card plays transitions in the browser.
+        "slide_transition", "slide_transition_ms",
     }
     names = {field.name for field in dataclasses.fields(SlideshowStore)}
     assert names == keeps_history | set(camera._RENDER_SETTINGS)

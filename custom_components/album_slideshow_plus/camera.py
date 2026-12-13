@@ -52,6 +52,8 @@ from .const import (
     DEFAULT_GROUP_SIMILAR,
     DEFAULT_SIMILAR_WINDOW_SECONDS,
     DEFAULT_SIMILAR_MATCH,
+    DEFAULT_SLIDE_TRANSITION,
+    DEFAULT_SLIDE_TRANSITION_MS,
 )
 from . import image_processing as ip
 from . import similar
@@ -818,6 +820,10 @@ class AlbumSlideshowCamera(Camera):
             "group_similar_shots": bool(self._setting("group_similar_shots", DEFAULT_GROUP_SIMILAR)),
             "similar_window_seconds": int(self._setting("similar_window_seconds", DEFAULT_SIMILAR_WINDOW_SECONDS)),
             "similar_match": str(self._setting("similar_match", DEFAULT_SIMILAR_MATCH)),
+            # Played by the card in the browser when its Transition is
+            # "Device setting".
+            "transition": str(self._setting("slide_transition", DEFAULT_SLIDE_TRANSITION)),
+            "transition_duration_ms": int(self._setting("slide_transition_ms", DEFAULT_SLIDE_TRANSITION_MS)),
             "similar_groups": len(self._grouping.groups) if self._grouping else 0,
             "similar_shots_folded": self._grouping.folded if self._grouping else 0,
             # The photo on screen stands for this many snaps (1 = no group).

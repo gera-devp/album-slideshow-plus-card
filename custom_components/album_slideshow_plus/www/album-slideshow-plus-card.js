@@ -10,10 +10,15 @@
  * Usage:
  *   type: custom:album-slideshow-plus-card
  *   entity: camera.album_slideshow_plus_living_room
- *   transition: random      # random | none | fade | slide-left
+ *   transition: auto        # auto (the device's Transition setting)
+ *                           #   | random | none | fade | dip-to-black
+ *                           #   | blur | zoom | zoom-out | slide-left
  *                           #   | slide-right | slide-up | slide-down
- *                           #   | wipe-left | wipe-right | zoom
- *   duration: 600           # ms
+ *                           #   | wipe-left | wipe-right | wipe-up
+ *                           #   | wipe-down | circle | split | flip
+ *   transitions: [fade, zoom]  # effects Random picks from (default all)
+ *   duration: 600           # ms; leave out to use the device's
+ *                           # Transition time
  *   easing: ease-in-out     # any CSS easing
  *   aspect_ratio: 16/9      # CSS aspect-ratio value, e.g. 16/9, 4/3, auto
  *   fit: auto               # auto | cover | contain
@@ -33,23 +38,35 @@
  *                           # allows it, falling back to that button.
  */
 
-const VERSION = "1.2.0";
+const VERSION = "1.3.0";
 
+// Keep in step with SLIDE_TRANSITION_OPTIONS in const.py.
 const ANIMATED_TRANSITIONS = [
   "fade",
+  "dip-to-black",
+  "blur",
+  "zoom",
+  "zoom-out",
   "slide-left",
   "slide-right",
   "slide-up",
   "slide-down",
   "wipe-left",
   "wipe-right",
-  "zoom",
+  "wipe-up",
+  "wipe-down",
+  "circle",
+  "split",
+  "flip",
 ];
 
 // ``none`` short-circuits all animation: the new image replaces the old
 // instantly. Useful on very-low-power displays or when the user wants
 // the slideshow to feel like a static gallery cycling through frames.
-const TRANSITIONS = new Set(["random", "none", ...ANIMATED_TRANSITIONS]);
+// ``auto`` follows the device's Transition setting (the camera's
+// ``transition`` attribute), so it can be changed from a dashboard.
+const TRANSITIONS = new Set(["auto", "random", "none", ...ANIMATED_TRANSITIONS]);
+const DEFAULT_DURATION_MS = 600;
 
 const FIT_MODES = new Set(["auto", "cover", "contain"]);
 
@@ -656,12 +673,8 @@ function createAlbumSlideshowCardClass(Base) {
         }
       }
     }
-    return {
-      type: "custom:album-slideshow-plus-card",
-      entity,
-      transition: "random",
-      duration: 600,
-    };
+    // Transition and duration follow the device's settings unless set.
+    return { type: "custom:album-slideshow-plus-card", entity };
   }
 
   static getConfigElement() {
@@ -699,7 +712,7 @@ function createAlbumSlideshowCardClass(Base) {
     if (!config.entity.startsWith("camera.")) {
       throw new Error("album-slideshow-plus-card: 'entity' must be a camera entity");
     }
-    const transition = (config.transition || "random").toLowerCase();
+    const transition = String(config.transition || "auto").toLowerCase();
     if (!TRANSITIONS.has(transition)) {
       throw new Error(
         `album-slideshow-plus-card: unknown transition '${transition}'`,
@@ -714,10 +727,17 @@ function createAlbumSlideshowCardClass(Base) {
     }
     const captions = (config.captions ?? [config.caption])
       .map((caption) => this._normalizeCaption(caption)).filter(Boolean);
+    const pool = Array.isArray(config.transitions)
+      ? config.transitions.map((t) => String(t).toLowerCase()).filter((t) => ANIMATED_TRANSITIONS.includes(t))
+      : [];
+    const duration = config.duration === "" || config.duration == null ? null : Number(config.duration);
     this._config = {
       ...config,
       transition,
-      duration: Number(config.duration ?? 600),
+      // Effects Random picks from; empty means all of them.
+      transitions: pool,
+      // null: the device's Transition time.
+      duration: duration != null && Number.isFinite(duration) && duration >= 0 ? duration : null,
       easing: config.easing || "ease-in-out",
       aspect_ratio: config.aspect_ratio || "16/9",
       fit,
@@ -961,9 +981,10 @@ function createAlbumSlideshowCardClass(Base) {
           object-fit: cover;
           filter: blur(24px) brightness(0.75);
           opacity: 0;
-          transition: opacity ${c.duration}ms ${c.easing};
+          transition: opacity var(--t-dur) ${c.easing};
           pointer-events: none;
           user-select: none;
+          z-index: -2;
         }
         .blur-bg.show { opacity: 1; }
         .layer {
@@ -975,9 +996,13 @@ function createAlbumSlideshowCardClass(Base) {
           opacity: 0;
           will-change: opacity, transform, clip-path;
           transition:
-            opacity ${c.duration}ms ${c.easing},
-            transform ${c.duration}ms ${c.easing},
-            clip-path ${c.duration}ms ${c.easing};
+            opacity var(--t-dur) ${c.easing},
+            transform var(--t-dur) ${c.easing},
+            clip-path var(--t-dur) ${c.easing},
+            filter var(--t-dur) ${c.easing};
+          /* The incoming photo sits above the outgoing one (see
+             _transitionStyles), both below the video and captions. */
+          z-index: -1;
           backface-visibility: hidden;
           transform: translateZ(0);
           pointer-events: none;
@@ -985,7 +1010,7 @@ function createAlbumSlideshowCardClass(Base) {
         }
         .layer.fit-cover { object-fit: cover; }
         .layer.fit-contain { object-fit: contain; }
-        .layer.show { opacity: 1; }
+        .layer.show { opacity: 1; z-index: 0; }
         .video {
           position: absolute;
           inset: 0;
@@ -993,7 +1018,7 @@ function createAlbumSlideshowCardClass(Base) {
           height: 100%;
           object-fit: cover;
           opacity: 0;
-          transition: opacity ${c.duration}ms ${c.easing};
+          transition: opacity var(--t-dur) ${c.easing};
           pointer-events: none;
         }
         .video.fit-contain { object-fit: contain; }
@@ -1029,7 +1054,7 @@ function createAlbumSlideshowCardClass(Base) {
           inset: 0;
           pointer-events: none;
           opacity: 1;
-          transition: opacity ${c.duration}ms ${c.easing};
+          transition: opacity var(--t-dur) ${c.easing};
         }
         .cap-region {
           position: absolute;
@@ -1123,7 +1148,7 @@ function createAlbumSlideshowCardClass(Base) {
           font-variant-numeric: tabular-nums;
           transform: translate(var(--asp-shift-x, 0px), var(--asp-shift-y, 0px));
         }
-        .stage { container-type: size; }
+        .stage { container-type: size; isolation: isolate; perspective: 1600px; --t-dur: ${this._durationMs()}ms; }
         ${this._transitionStyles()}
       </style>
       <ha-card part="card">
@@ -1210,8 +1235,17 @@ function createAlbumSlideshowCardClass(Base) {
   _transitionStyles() {
     // Every animated variant is emitted under a ``t-<name>`` modifier
     // class so a single shell can host any of them. ``_performSwap``
-    // picks one (or a random one) and tags both layers per swap.
+    // picks one (or a random one) and tags both layers per swap. Each
+    // swap goes enter -> show on the incoming layer and adds exit on the
+    // outgoing one. Effects that reveal the new photo over the old one
+    // hide the old one only once it is covered, so it never lingers in
+    // the margins of a contained photo. The incoming layer is drawn on top (z-index 0 over
+    // -1) unless an effect says otherwise. ``--t-dur`` is the duration.
+    // Movement uses ``transform``; Ken Burns animates the separate scale
+    // and translate properties, so the two stack instead of clashing.
+    const half = "calc(var(--t-dur) / 2)";
     return `
+      .layer.no-tr { transition: none !important; }
       .layer.t-none { transition: none !important; }
       .layer.t-none.enter { opacity: 0; }
       .layer.t-none.show { opacity: 1; }
@@ -1220,6 +1254,33 @@ function createAlbumSlideshowCardClass(Base) {
       .layer.t-fade.enter { opacity: 0; }
       .layer.t-fade.show { opacity: 1; }
       .layer.t-fade.exit { opacity: 0; }
+
+      /* Dip to black: the old photo darkens, then the new one brightens. */
+      .layer.t-dip-to-black.enter { opacity: 0; filter: brightness(0); }
+      .layer.t-dip-to-black.show {
+        opacity: 1;
+        filter: brightness(1);
+        transition: opacity 0s linear ${half}, filter ${half} ease-out ${half};
+      }
+      .layer.t-dip-to-black.exit {
+        opacity: 0;
+        filter: brightness(0);
+        transition: filter ${half} ease-in, opacity 0s linear ${half};
+      }
+
+      .layer.t-blur.enter { opacity: 0; filter: blur(18px); transform: scale(1.04); }
+      .layer.t-blur.show { opacity: 1; filter: blur(0); transform: scale(1); }
+      .layer.t-blur.exit { opacity: 0; filter: blur(18px); transform: scale(1.04); }
+
+      .layer.t-zoom.enter { opacity: 0; transform: scale(1.05); }
+      .layer.t-zoom.show { opacity: 1; transform: scale(1); }
+      .layer.t-zoom.exit { opacity: 0; transform: scale(1); }
+
+      /* Zoom out: the old photo grows past the viewer and fades away,
+         uncovering the new one, so here the outgoing layer is on top. */
+      .layer.t-zoom-out.enter { opacity: 1; transform: scale(1); }
+      .layer.t-zoom-out.show { opacity: 1; transform: scale(1); z-index: -1; }
+      .layer.t-zoom-out.exit { opacity: 0; transform: scale(1.35); z-index: 0; }
 
       .layer.t-slide-left.enter { opacity: 1; transform: translateX(100%); }
       .layer.t-slide-left.show { opacity: 1; transform: translateX(0); }
@@ -1239,28 +1300,74 @@ function createAlbumSlideshowCardClass(Base) {
 
       .layer.t-wipe-left.enter { opacity: 1; clip-path: inset(0 0 0 100%); }
       .layer.t-wipe-left.show { opacity: 1; clip-path: inset(0 0 0 0); }
-      .layer.t-wipe-left.exit { opacity: 1; clip-path: inset(0 0 0 0); }
+      .layer.t-wipe-left.exit { opacity: 0; transition: opacity 0s linear var(--t-dur); clip-path: inset(0 0 0 0); }
 
       .layer.t-wipe-right.enter { opacity: 1; clip-path: inset(0 100% 0 0); }
       .layer.t-wipe-right.show { opacity: 1; clip-path: inset(0 0 0 0); }
-      .layer.t-wipe-right.exit { opacity: 1; clip-path: inset(0 0 0 0); }
+      .layer.t-wipe-right.exit { opacity: 0; transition: opacity 0s linear var(--t-dur); clip-path: inset(0 0 0 0); }
 
-      .layer.t-zoom.enter { opacity: 0; transform: scale(1.05); }
-      .layer.t-zoom.show { opacity: 1; transform: scale(1); }
-      .layer.t-zoom.exit { opacity: 0; transform: scale(1); }
+      .layer.t-wipe-up.enter { opacity: 1; clip-path: inset(100% 0 0 0); }
+      .layer.t-wipe-up.show { opacity: 1; clip-path: inset(0 0 0 0); }
+      .layer.t-wipe-up.exit { opacity: 0; transition: opacity 0s linear var(--t-dur); clip-path: inset(0 0 0 0); }
+
+      .layer.t-wipe-down.enter { opacity: 1; clip-path: inset(0 0 100% 0); }
+      .layer.t-wipe-down.show { opacity: 1; clip-path: inset(0 0 0 0); }
+      .layer.t-wipe-down.exit { opacity: 0; transition: opacity 0s linear var(--t-dur); clip-path: inset(0 0 0 0); }
+
+      /* Circle: the new photo opens out from the centre (an iris). 75 %
+         of the reference radius reaches the corners of any frame. */
+      .layer.t-circle.enter { opacity: 1; clip-path: circle(0% at 50% 50%); }
+      .layer.t-circle.show { opacity: 1; clip-path: circle(75% at 50% 50%); }
+      .layer.t-circle.exit { opacity: 0; transition: opacity 0s linear var(--t-dur); clip-path: circle(75% at 50% 50%); }
+
+      /* Split: opens from the centre line outwards, like doors. */
+      .layer.t-split.enter { opacity: 1; clip-path: inset(0 50% 0 50%); }
+      .layer.t-split.show { opacity: 1; clip-path: inset(0 0 0 0); }
+      .layer.t-split.exit { opacity: 0; transition: opacity 0s linear var(--t-dur); clip-path: inset(0 0 0 0); }
+
+      /* Flip: both photos turn about the vertical axis like a card; each
+         hides its back face, so the old one gives way halfway through. */
+      .layer.t-flip.enter { opacity: 1; transform: rotateY(-180deg); }
+      .layer.t-flip.show { opacity: 1; transform: rotateY(0deg); }
+      .layer.t-flip.exit { opacity: 1; transform: rotateY(180deg); }
+
+      @media (prefers-reduced-motion: reduce) {
+        .layer[class*="t-"] { transform: none !important; clip-path: none !important; filter: none !important; }
+      }
     `;
   }
 
-  _pickTransition() {
-    const cfg = this._config.transition;
+  /** The device's settings, from the camera entity's attributes. */
+  _deviceAttrs() {
+    return this._hass?.states?.[this._config?.entity]?.attributes || {};
+  }
+
+  /** Transition time in ms: the card's own, else the device's. */
+  _durationMs(attrs = this._deviceAttrs()) {
+    if (this._config?.duration != null) return this._config.duration;
+    const device = Number(attrs.transition_duration_ms);
+    return Number.isFinite(device) && device >= 0 ? device : DEFAULT_DURATION_MS;
+  }
+
+  /** The transition setting in force: the card's own, else the device's. */
+  _transitionSetting(attrs = this._deviceAttrs()) {
+    const cfg = this._config.transition || "auto";
+    if (cfg !== "auto") return cfg;
+    const device = String(attrs.transition || "random").toLowerCase();
+    return TRANSITIONS.has(device) && device !== "auto" ? device : "random";
+  }
+
+  _pickTransition(attrs = this._deviceAttrs()) {
+    const cfg = this._transitionSetting(attrs);
     if (cfg !== "random") return cfg;
+    // Random picks from the card's chosen effects (all when none chosen).
     // Try not to repeat the previous random pick when more than one option
     // is available; users perceive the "random" effect more strongly when
     // consecutive slides differ.
-    const pool = ANIMATED_TRANSITIONS.filter(
-      (t) => t !== this._lastRandomTransition,
-    );
-    const choices = pool.length > 0 ? pool : ANIMATED_TRANSITIONS;
+    const chosen = this._config.transitions || [];
+    const effects = chosen.length ? chosen : ANIMATED_TRANSITIONS;
+    const pool = effects.filter((t) => t !== this._lastRandomTransition);
+    const choices = pool.length > 0 ? pool : effects;
     const pick = choices[Math.floor(Math.random() * choices.length)];
     this._lastRandomTransition = pick;
     return pick;
@@ -1567,6 +1674,8 @@ function createAlbumSlideshowCardClass(Base) {
 
     const transition = samePhoto ? "fade" : this._pickTransition();
     const transitionClass = `t-${transition}`;
+    const durationMs = this._durationMs();
+    root.getElementById("stage")?.style?.setProperty?.("--t-dur", `${durationMs}ms`);
 
     // First frame: no animation, just place the image and reveal.
     if (!showing.src) {
@@ -1593,13 +1702,16 @@ function createAlbumSlideshowCardClass(Base) {
     this._currentTransition = transitionClass;
 
     hidden.src = url;
+    // Jump straight to the "enter" pose (no animation from wherever the
+    // layer was left), then animate from it to "show".
+    hidden.classList.add("no-tr");
     hidden.classList.remove("show", "exit", "enter");
     hidden.classList.add(transitionClass, "enter");
     // Force a layout flush so the browser sees the "enter" pose before
     // we transition to "show".
     // eslint-disable-next-line no-unused-expressions
     hidden.offsetWidth;
-    hidden.classList.remove("enter");
+    hidden.classList.remove("enter", "no-tr");
     hidden.classList.add("show");
 
     showing.classList.remove("show", "enter");
@@ -1622,9 +1734,10 @@ function createAlbumSlideshowCardClass(Base) {
 
     // Cleanup the .exit class after the animation so it doesn't fight the
     // next swap. Slightly longer than the duration to be safe.
-    const dur = this._config.duration + 50;
+    // Only if no later swap has re-used the layer in the meantime.
+    const dur = durationMs + 50;
     setTimeout(() => {
-      showing.classList.remove("exit");
+      if (!showing.classList.contains("show")) showing.classList.remove("exit");
     }, dur);
   }
 
@@ -2124,7 +2237,7 @@ function createAlbumSlideshowCardClass(Base) {
       return;
     }
     const now = Date.now();
-    const holdMs = Math.max(3, Number(photoData.holdSeconds) || 60) * 1000 + this._config.duration;
+    const holdMs = Math.max(3, Number(photoData.holdSeconds) || 60) * 1000 + this._durationMs();
     let motion = this._motion;
     if (!samePhoto || !motion) {
       const zoom = this._config.motion_zoom;
@@ -2296,17 +2409,29 @@ function createAlbumSlideshowCardClass(Base) {
  * grouped inside ha-expansion-panel sections so the form scales without
  * becoming a wall.
  */
-const TRANSITION_OPTIONS = [
-  { value: "random", label: "Random (different per slide)" },
-  { value: "none", label: "None (instant swap)" },
+const EFFECT_OPTIONS = [
   { value: "fade", label: "Fade" },
+  { value: "dip-to-black", label: "Dip to black" },
+  { value: "blur", label: "Blur dissolve" },
+  { value: "zoom", label: "Zoom" },
+  { value: "zoom-out", label: "Zoom out (old photo flies past)" },
   { value: "slide-left", label: "Slide left" },
   { value: "slide-right", label: "Slide right" },
   { value: "slide-up", label: "Slide up" },
   { value: "slide-down", label: "Slide down" },
   { value: "wipe-left", label: "Wipe left" },
   { value: "wipe-right", label: "Wipe right" },
-  { value: "zoom", label: "Zoom" },
+  { value: "wipe-up", label: "Wipe up" },
+  { value: "wipe-down", label: "Wipe down" },
+  { value: "circle", label: "Circle (opens from the centre)" },
+  { value: "split", label: "Split (doors open)" },
+  { value: "flip", label: "Flip (3D)" },
+];
+const TRANSITION_OPTIONS = [
+  { value: "auto", label: "Device setting (the device's Transition)" },
+  { value: "random", label: "Random (different per slide)" },
+  { value: "none", label: "None (instant swap)" },
+  ...EFFECT_OPTIONS,
 ];
 
 const FIT_OPTIONS = [
@@ -2418,8 +2543,9 @@ const CAPTION_DATE_FORMAT_OPTIONS = [
 
 const DEFAULTS = {
   photo_controls: "off",
-  transition: "random",
-  duration: 600,
+  transition: "auto",
+  // Empty: the device's Transition time.
+  duration: null,
   easing: "ease-in-out",
   aspect_ratio: "16/9",
   fit: "auto",
@@ -2477,6 +2603,8 @@ const LIVE_FIELDS = [
   "story_length",
   "sleep_enabled",
   "group_similar_shots",
+  "slide_transition",
+  "slide_transition_ms",
 ];
 
 const LIVE_SUFFIX = {
@@ -2505,6 +2633,8 @@ const LIVE_SUFFIX = {
   sleep_enabled: "_sleep_enabled",
   group_similar_shots: "_group_similar_shots",
   show_new_photo: "_show_new_photo",
+  slide_transition: "_slide_transition",
+  slide_transition_ms: "_slide_transition_ms",
 };
 
 const LIVE_LABELS = {
@@ -2529,6 +2659,8 @@ const LIVE_LABELS = {
   live_story_length: "Story length (photos, 1 = off)",
   live_sleep_enabled: "Sleep schedule",
   live_group_similar_shots: "Group similar shots (keep the sharpest)",
+  live_slide_transition: "Device transition (cards set to Device setting)",
+  live_slide_transition_ms: "Device transition time (ms)",
 };
 
 function humanizeOption(value) {
@@ -2787,6 +2919,26 @@ function createAlbumSlideshowCardEditorClass(Base) {
     }
     if (s.sleep_enabled) items.push({ name: "live_sleep_enabled", selector: { boolean: {} } });
     if (s.group_similar_shots) items.push({ name: "live_group_similar_shots", selector: { boolean: {} } });
+    if (s.slide_transition) {
+      // Same labels as the card's own Transition list.
+      const labels = new Map(TRANSITION_OPTIONS.map((o) => [o.value, o.label]));
+      items.push({
+        name: "live_slide_transition",
+        selector: {
+          select: {
+            mode: "dropdown",
+            options: this._liveSelectOptions(s.slide_transition)
+              .map((o) => ({ value: o.value, label: labels.get(o.value) || o.label })),
+          },
+        },
+      });
+    }
+    if (s.slide_transition_ms) {
+      items.push({
+        name: "live_slide_transition_ms",
+        selector: { number: this._liveNumberConfig(s.slide_transition_ms, { min: 100, max: 5000, step: 50, unit: "ms" }) },
+      });
+    }
     return items;
   }
 
@@ -2820,6 +2972,12 @@ function createAlbumSlideshowCardEditorClass(Base) {
             name: "transition",
             selector: {
               select: { mode: "dropdown", options: TRANSITION_OPTIONS },
+            },
+          },
+          {
+            name: "transitions",
+            selector: {
+              select: { multiple: true, mode: "list", options: EFFECT_OPTIONS },
             },
           },
           {
@@ -2946,7 +3104,8 @@ function createAlbumSlideshowCardEditorClass(Base) {
       entity: c.entity || "",
       photo_controls: normalizePhotoControls(c.photo_controls),
       transition: c.transition || DEFAULTS.transition,
-      duration: c.duration != null ? Number(c.duration) : DEFAULTS.duration,
+      duration: c.duration != null && c.duration !== "" ? Number(c.duration) : undefined,
+      transitions: Array.isArray(c.transitions) ? c.transitions : [],
       easing: c.easing || DEFAULTS.easing,
       aspect_ratio: c.aspect_ratio || DEFAULTS.aspect_ratio,
       fit: c.fit || DEFAULTS.fit,
@@ -3351,6 +3510,11 @@ function createAlbumSlideshowCardEditorClass(Base) {
     }
     if (s.sleep_enabled) out.live_sleep_enabled = st(s.sleep_enabled)?.state === "on";
     if (s.group_similar_shots) out.live_group_similar_shots = st(s.group_similar_shots)?.state === "on";
+    if (s.slide_transition) out.live_slide_transition = st(s.slide_transition)?.state ?? "";
+    if (s.slide_transition_ms) {
+      const e = st(s.slide_transition_ms);
+      out.live_slide_transition_ms = e ? Number(e.state) : null;
+    }
     return out;
   }
 
@@ -3358,6 +3522,7 @@ function createAlbumSlideshowCardEditorClass(Base) {
     const labels = {
       entity: "Album Slideshow camera",
       transition: "Transition",
+      transitions: "Random picks from",
       duration: "Duration (ms)",
       easing: "Easing",
       aspect_ratio: "Aspect ratio",
@@ -3398,7 +3563,9 @@ function createAlbumSlideshowCardEditorClass(Base) {
   _computeHelper = (s) => {
     const helpers = {
       background: "Leave blank to inherit the dashboard theme.",
-      transition: "Random picks a different effect each slide.",
+      transition: "Device setting follows the Transition dropdown on the device, so you can change it from a dashboard. Random picks a different effect each slide.",
+      transitions: "Effects Random uses, on this card or on the device. None ticked: all of them.",
+      duration: "Leave empty to use the device's Transition time.",
       videos: "Videos and Live Photo motion. Off shows a still frame instead. Must also be enabled in the integration.",
       video_audio: "Muted starts videos silent with a speaker button. On plays sound when the browser allows it, otherwise shows the button.",
       tap_pause_seconds:
@@ -3631,6 +3798,7 @@ function createAlbumSlideshowCardEditorClass(Base) {
       });
     } else if (
       field === "spotlight_mode" ||
+      field === "slide_transition" ||
       field === "new_photo_window" ||
       field === "memories_mode" ||
       field === "date_filter" ||
@@ -3651,7 +3819,8 @@ function createAlbumSlideshowCardEditorClass(Base) {
       field === "pair_min_gap_percent" ||
       field === "spotlight_every" ||
       field === "memories_every" ||
-      field === "story_length"
+      field === "story_length" ||
+      field === "slide_transition_ms"
     ) {
       hass.callService("number", "set_value", {
         entity_id: id,
@@ -3697,8 +3866,14 @@ function createAlbumSlideshowCardEditorClass(Base) {
     const t = data.transition || DEFAULTS.transition;
     if (t !== DEFAULTS.transition) n.transition = t;
 
-    const dur = Number(data.duration);
-    if (!isNaN(dur) && dur !== DEFAULTS.duration) n.duration = dur;
+    const effects = Array.isArray(data.transitions)
+      ? EFFECT_OPTIONS.map((o) => o.value).filter((v) => data.transitions.includes(v))
+      : [];
+    // Ticking every effect is the same as ticking none.
+    if (effects.length && effects.length < EFFECT_OPTIONS.length) n.transitions = effects;
+
+    const dur = data.duration === "" || data.duration == null ? NaN : Number(data.duration);
+    if (!isNaN(dur)) n.duration = dur;
 
     const easing = data.easing || DEFAULTS.easing;
     if (easing !== DEFAULTS.easing) n.easing = easing;

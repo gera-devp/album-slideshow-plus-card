@@ -42,6 +42,8 @@ from .const import (
     DEFAULT_GROUP_SIMILAR,
     DEFAULT_SIMILAR_WINDOW_SECONDS,
     DEFAULT_SIMILAR_MATCH,
+    DEFAULT_SLIDE_TRANSITION,
+    DEFAULT_SLIDE_TRANSITION_MS,
 )
 
 
@@ -138,6 +140,9 @@ class SlideshowStore:
     group_similar_shots: bool = DEFAULT_GROUP_SIMILAR
     similar_window_seconds: int = DEFAULT_SIMILAR_WINDOW_SECONDS
     similar_match: str = DEFAULT_SIMILAR_MATCH
+    # How the card changes slides (played in the browser, not rendered).
+    slide_transition: str = DEFAULT_SLIDE_TRANSITION
+    slide_transition_ms: int = DEFAULT_SLIDE_TRANSITION_MS
 
     # In-memory last rendered frame. Not user-configurable; used to re-serve
     # the previous slide instantly across a camera reload.
