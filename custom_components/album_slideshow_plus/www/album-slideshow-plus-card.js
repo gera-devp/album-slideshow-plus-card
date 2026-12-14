@@ -21,6 +21,10 @@
  *                           # Transition time
  *   easing: ease-in-out     # any CSS easing
  *   aspect_ratio: 16/9      # CSS aspect-ratio value, e.g. 16/9, 4/3, auto
+ *   full_screen: false      # cover the dashboard header and sidebar;
+ *                           # point at or tap the top edge to show them
+ *   full_screen_idle_seconds: 10  # then cover them again after this long
+ *                           # without touching the screen
  *   fit: auto               # auto | cover | contain
  *                           # ``auto`` inherits from the camera's
  *                           # ``fill_mode`` attribute (cover / contain
@@ -38,7 +42,7 @@
  *                           # allows it, falling back to that button.
  */
 
-const VERSION = "1.3.0";
+const VERSION = "1.4.0";
 
 // Keep in step with SLIDE_TRANSITION_OPTIONS in const.py.
 const ANIMATED_TRANSITIONS = [
@@ -67,6 +71,11 @@ const ANIMATED_TRANSITIONS = [
 // ``transition`` attribute), so it can be changed from a dashboard.
 const TRANSITIONS = new Set(["auto", "random", "none", ...ANIMATED_TRANSITIONS]);
 const DEFAULT_DURATION_MS = 600;
+// Full screen: seconds without touching the screen before the photo covers
+// the dashboard header again, and the share of the screen height at the
+// top that brings the header back (at least 48 px).
+const DEFAULT_FULL_SCREEN_IDLE_S = 10;
+const FULL_SCREEN_REVEAL_ZONE = 0.15;
 
 const FIT_MODES = new Set(["auto", "cover", "contain"]);
 
@@ -757,6 +766,9 @@ function createAlbumSlideshowCardClass(Base) {
       caption: captions[0] || null,
       captions,
       // Album Slideshow Plus card options.
+      full_screen: config.full_screen === true,
+      full_screen_idle_seconds: Math.min(600, Math.max(2,
+        Number(config.full_screen_idle_seconds ?? DEFAULT_FULL_SCREEN_IDLE_S) || DEFAULT_FULL_SCREEN_IDLE_S)),
       motion: MOTION_MODES.has(String(config.motion ?? "none").toLowerCase())
         ? String(config.motion ?? "none").toLowerCase() : "none",
       motion_zoom: Math.min(1.5, Math.max(1.02, Number(config.motion_zoom ?? 1.15) || 1.15)),
@@ -850,9 +862,14 @@ function createAlbumSlideshowCardClass(Base) {
     this._maybeSwap();
     this._syncViewerHeartbeat();
     this._startBurnIn();
+    this._syncFullScreen();
   }
 
   disconnectedCallback() {
+    // Back in the page flow, and full screen again next time the view opens.
+    this._fsRevealed = false;
+    this._stopFullScreenIdle();
+    this._syncFullScreen();
     clearInterval(this._burnInTimer);
     this._burnInTimer = null;
     clearTimeout(this._sleepClockTimer);
@@ -871,6 +888,130 @@ function createAlbumSlideshowCardClass(Base) {
     this._lastFrameId = null;
     this._lastEntityPicture = null;
     this._stopVideo();
+  }
+
+  // Home Assistant sets these while the dashboard is being edited and in
+  // the card editor's preview; full screen would hide the editor.
+  set preview(value) {
+    this._preview = Boolean(value);
+    this._syncFullScreen();
+  }
+
+  get preview() {
+    return this._preview === true;
+  }
+
+  set editMode(value) {
+    this._editMode = Boolean(value);
+    this._syncFullScreen();
+  }
+
+  get editMode() {
+    return this._editMode === true;
+  }
+
+  /** Enter or leave full screen to match the config and situation. */
+  _syncFullScreen() {
+    const card = this.shadowRoot?.querySelector?.("ha-card");
+    if (!card) return;
+    const want = Boolean(this._config?.full_screen) && this.isConnected
+      && !this.preview && !this.editMode && !this._fsRevealed;
+    if (want && this._fsCard !== card) this._enterFullScreen(card);
+    else if (!want && this._fsCard) this._leaveFullScreen();
+  }
+
+  _enterFullScreen(card) {
+    if (this._fsCard) this._leaveFullScreen();
+    // A popover is drawn in the browser's top layer, above Home Assistant's
+    // header and sidebar whatever their stacking or layout. Browsers
+    // without popovers get a fixed overlay instead.
+    let topLayer = false;
+    if (typeof card.showPopover === "function") {
+      try {
+        card.setAttribute("popover", "manual");
+        card.showPopover();
+        topLayer = true;
+      } catch (_err) {
+        card.removeAttribute("popover");
+      }
+    }
+    if (!topLayer) card.classList.add("fs-fixed");
+    card.classList.add("fs");
+    this._fsCard = card;
+    this._fsOnPointer ??= (event) => this._onFullScreenPointer(event);
+    this._fsOnClick ??= (event) => this._onFullScreenClick(event);
+    this._fsOnKey ??= () => this._revealHeader();
+    card.addEventListener("pointermove", this._fsOnPointer);
+    card.addEventListener("click", this._fsOnClick, true);
+    globalThis.addEventListener?.("keydown", this._fsOnKey);
+    // Captions are fitted to the card's new size once it is laid out.
+    this._captionResizeObserver?.observe(card);
+  }
+
+  _leaveFullScreen() {
+    const card = this._fsCard;
+    this._fsCard = null;
+    globalThis.removeEventListener?.("keydown", this._fsOnKey);
+    if (!this._fsRevealed) this._stopFullScreenIdle();
+    if (!card) return;
+    card.removeEventListener("pointermove", this._fsOnPointer);
+    card.removeEventListener("click", this._fsOnClick, true);
+    try {
+      if (card.matches?.(":popover-open")) card.hidePopover();
+    } catch (_err) {
+      // Not a popover in this browser.
+    }
+    card.removeAttribute("popover");
+    card.classList.remove("fs", "fs-fixed");
+  }
+
+  _inRevealZone(event) {
+    const height = globalThis.innerHeight || 0;
+    return event.clientY <= Math.max(48, height * FULL_SCREEN_REVEAL_ZONE);
+  }
+
+  /** A mouse pointed at the top edge: show the header. */
+  _onFullScreenPointer(event) {
+    if (event.pointerType === "mouse" && this._inRevealZone(event)) this._revealHeader();
+  }
+
+  /** A tap or click on the top edge shows the header and does nothing else,
+   * so it can't also open more-info or land on a header tab. */
+  _onFullScreenClick(event) {
+    if (!this._inRevealZone(event)) return;
+    event.stopPropagation();
+    event.preventDefault();
+    this._revealHeader();
+  }
+
+  /** Step out of full screen until the screen has been left alone. */
+  _revealHeader() {
+    if (!this._fsCard) return;
+    this._fsRevealed = true;
+    this._syncFullScreen();
+    this._fsOnActivity ??= () => this._armFullScreenIdle();
+    for (const type of ["pointermove", "pointerdown", "keydown", "wheel", "touchstart"]) {
+      globalThis.addEventListener?.(type, this._fsOnActivity, { passive: true });
+    }
+    this._armFullScreenIdle();
+  }
+
+  _armFullScreenIdle() {
+    clearTimeout(this._fsIdleTimer);
+    const seconds = this._config?.full_screen_idle_seconds ?? DEFAULT_FULL_SCREEN_IDLE_S;
+    this._fsIdleTimer = setTimeout(() => {
+      this._stopFullScreenIdle();
+      this._fsRevealed = false;
+      this._syncFullScreen();
+    }, seconds * 1000);
+  }
+
+  _stopFullScreenIdle() {
+    clearTimeout(this._fsIdleTimer);
+    this._fsIdleTimer = null;
+    for (const type of ["pointermove", "pointerdown", "keydown", "wheel", "touchstart"]) {
+      globalThis.removeEventListener?.(type, this._fsOnActivity, { passive: true });
+    }
   }
 
   set hass(hass) {
@@ -963,6 +1104,29 @@ function createAlbumSlideshowCardClass(Base) {
           padding: 0;
         }
         ha-card:focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; }
+        /* Full screen: the card fills the browser window, above the
+           dashboard's header and sidebar (see _enterFullScreen). */
+        ha-card.fs {
+          position: fixed;
+          inset: 0;
+          width: 100vw;
+          height: 100vh;
+          height: 100dvh;
+          max-width: none;
+          max-height: none;
+          margin: 0;
+          padding: 0;
+          border: 0;
+          border-radius: 0;
+          --ha-card-border-radius: 0;
+          box-shadow: none;
+          aspect-ratio: auto;
+          overflow: hidden;
+          background: ${c.background || "#000"};
+          color: inherit;
+        }
+        ha-card.fs-fixed { z-index: 100; }
+        ha-card::backdrop { background: #000; }
         .stage {
           position: absolute;
           inset: 0;
@@ -1184,6 +1348,9 @@ function createAlbumSlideshowCardClass(Base) {
     }
     this._setupPhotoControlsReveal();
     if (this.isConnected) this._startBurnIn();
+    // A re-render replaces the card element.
+    this._fsCard = null;
+    this._syncFullScreen();
   }
 
   _setupPhotoControlsReveal() {
@@ -2548,6 +2715,8 @@ const DEFAULTS = {
   duration: null,
   easing: "ease-in-out",
   aspect_ratio: "16/9",
+  full_screen: false,
+  full_screen_idle_seconds: 10,
   fit: "auto",
   background: "",
   tap_action: "none",
@@ -3005,6 +3174,13 @@ function createAlbumSlideshowCardEditorClass(Base) {
             ],
           },
           { name: "aspect_ratio", selector: { text: {} } },
+          { name: "full_screen", selector: { boolean: {} } },
+          ...(this._config?.full_screen === true
+            ? [{
+              name: "full_screen_idle_seconds",
+              selector: { number: { min: 2, max: 600, step: 1, mode: "box", unit_of_measurement: "s" } },
+            }]
+            : []),
           {
             name: "fit",
             selector: { select: { mode: "dropdown", options: FIT_OPTIONS } },
@@ -3108,6 +3284,10 @@ function createAlbumSlideshowCardEditorClass(Base) {
       transitions: Array.isArray(c.transitions) ? c.transitions : [],
       easing: c.easing || DEFAULTS.easing,
       aspect_ratio: c.aspect_ratio || DEFAULTS.aspect_ratio,
+      full_screen: c.full_screen === true,
+      full_screen_idle_seconds: c.full_screen_idle_seconds != null
+        ? Number(c.full_screen_idle_seconds)
+        : DEFAULTS.full_screen_idle_seconds,
       fit: c.fit || DEFAULTS.fit,
       background: c.background || "",
       tap_action: c.tap_action || DEFAULTS.tap_action,
@@ -3526,6 +3706,8 @@ function createAlbumSlideshowCardEditorClass(Base) {
       duration: "Duration (ms)",
       easing: "Easing",
       aspect_ratio: "Aspect ratio",
+      full_screen: "Full screen",
+      full_screen_idle_seconds: "Cover the header again after",
       fit: "Fit",
       background: "Background (optional)",
       tap_action: "Tap action",
@@ -3563,6 +3745,8 @@ function createAlbumSlideshowCardEditorClass(Base) {
   _computeHelper = (s) => {
     const helpers = {
       background: "Leave blank to inherit the dashboard theme.",
+      full_screen: "The photo fills the screen, over the dashboard's header and sidebar. Point at or tap the top edge to bring them back. Off while you edit the dashboard.",
+      full_screen_idle_seconds: "Seconds without touching the screen before the photo covers the header again.",
       transition: "Device setting follows the Transition dropdown on the device, so you can change it from a dashboard. Random picks a different effect each slide.",
       transitions: "Effects Random uses, on this card or on the device. None ticked: all of them.",
       duration: "Leave empty to use the device's Transition time.",
@@ -3880,6 +4064,12 @@ function createAlbumSlideshowCardEditorClass(Base) {
 
     const aspect = (data.aspect_ratio || "").trim();
     if (aspect && aspect !== DEFAULTS.aspect_ratio) n.aspect_ratio = aspect;
+
+    if (data.full_screen === true) {
+      n.full_screen = true;
+      const idle = Number(data.full_screen_idle_seconds);
+      if (Number.isFinite(idle) && idle !== DEFAULTS.full_screen_idle_seconds) n.full_screen_idle_seconds = idle;
+    }
 
     const fit = data.fit || DEFAULTS.fit;
     if (fit !== DEFAULTS.fit) n.fit = fit;

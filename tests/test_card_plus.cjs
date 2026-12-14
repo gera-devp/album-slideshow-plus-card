@@ -298,3 +298,124 @@ test("the editor shows and sets the device's transition", () => {
     ["number", "set_value", { entity_id: "number.x_transition_time", value: 1200 }],
   ]);
 });
+
+// --- Full screen (1.4.0) ---------------------------------------------------
+
+function fakeCard({ popover = true } = {}) {
+  const el = fakeElement();
+  const attrs = new Map();
+  const listeners = {};
+  el.open = false;
+  el.setAttribute = (key, value) => attrs.set(key, value);
+  el.removeAttribute = (key) => { attrs.delete(key); if (key === "popover") el.open = false; };
+  el.hasAttribute = (key) => attrs.has(key);
+  if (popover) {
+    el.showPopover = () => { if (!attrs.has("popover")) throw new Error("not a popover"); el.open = true; };
+    el.hidePopover = () => { el.open = false; };
+  }
+  el.matches = (selector) => (selector === ":popover-open" ? el.open : false);
+  el.addEventListener = (type, fn) => { (listeners[type] ||= new Set()).add(fn); };
+  el.removeEventListener = (type, fn) => listeners[type]?.delete(fn);
+  el.fire = (type, init) => {
+    const result = { stopped: false, prevented: false };
+    const event = { type, ...init, stopPropagation: () => { result.stopped = true; }, preventDefault: () => { result.prevented = true; } };
+    for (const fn of [...(listeners[type] || [])]) fn(event);
+    return result;
+  };
+  return el;
+}
+
+function fullScreenCard(config, haCard) {
+  const instance = card({ full_screen: true, ...config });
+  instance.shadowRoot = { querySelector: (selector) => (selector === "ha-card" ? haCard : null) };
+  Object.defineProperty(instance, "isConnected", { value: true, configurable: true, writable: true });
+  return instance;
+}
+
+test("full screen is off unless asked for, with a sane idle time", () => {
+  assert.equal(card()._config.full_screen, false);
+  assert.equal(card()._config.full_screen_idle_seconds, 10);
+  assert.equal(card({ full_screen: "yes" })._config.full_screen, false);
+  assert.equal(card({ full_screen: true, full_screen_idle_seconds: 1 })._config.full_screen_idle_seconds, 2);
+  assert.equal(card({ full_screen: true, full_screen_idle_seconds: 9999 })._config.full_screen_idle_seconds, 600);
+});
+
+test("full screen covers the dashboard, steps aside for the top edge and comes back", () => {
+  const timers = [];
+  const saved = { setTimeout: context.setTimeout, innerHeight: context.innerHeight };
+  context.setTimeout = (fn) => { timers.push(fn); return timers.length; };
+  context.innerHeight = 1000;
+  try {
+    const haCard = fakeCard();
+    const instance = fullScreenCard({ full_screen_idle_seconds: 30 }, haCard);
+    instance._syncFullScreen();
+    assert.ok(haCard.open && haCard.classList.contains("fs"));
+    assert.equal(haCard.classList.contains("fs-fixed"), false);
+    // Editing the dashboard or the card puts it back in its place.
+    instance.editMode = true;
+    assert.equal(haCard.open, false);
+    instance.editMode = false;
+    instance.preview = true;
+    assert.equal(haCard.open, false);
+    instance.preview = false;
+    assert.ok(haCard.open);
+    // Below the top edge a click is an ordinary click; so is a finger
+    // sliding along the top.
+    assert.deepEqual({ ...haCard.fire("click", { clientY: 400 }) }, { stopped: false, prevented: false });
+    haCard.fire("pointermove", { clientY: 10, pointerType: "touch" });
+    assert.ok(haCard.open);
+    // A tap on the top edge shows the header and does nothing else.
+    assert.deepEqual({ ...haCard.fire("click", { clientY: 100 }) }, { stopped: true, prevented: true });
+    assert.equal(haCard.open, false);
+    assert.equal(haCard.classList.contains("fs"), false);
+    assert.equal(timers.length, 1);
+    // Left alone, it covers the header again.
+    timers.shift()();
+    assert.ok(haCard.open);
+    // A mouse pointing at the top edge shows it too.
+    haCard.fire("pointermove", { clientY: 20, pointerType: "mouse" });
+    assert.equal(haCard.open, false);
+    // Leaving the view resets it: full screen again next time.
+    instance.isConnected = false;
+    instance._fsRevealed = false;
+    instance._syncFullScreen();
+    assert.equal(haCard.open, false);
+    instance.isConnected = true;
+    instance._syncFullScreen();
+    assert.ok(haCard.open);
+  } finally {
+    context.setTimeout = saved.setTimeout;
+    context.innerHeight = saved.innerHeight;
+  }
+});
+
+test("browsers without popovers get a fixed overlay", () => {
+  const haCard = fakeCard({ popover: false });
+  const instance = fullScreenCard({}, haCard);
+  instance._syncFullScreen();
+  assert.ok(haCard.classList.contains("fs") && haCard.classList.contains("fs-fixed"));
+  instance.preview = true;
+  assert.equal(haCard.classList.contains("fs"), false);
+});
+
+test("the editor offers full screen and saves only real choices", () => {
+  const editor = Object.create(Editor.prototype);
+  editor._config = { type: "custom:album-slideshow-plus-card", entity: "camera.test" };
+  editor._siblings = null;
+  const names = () => JSON.stringify(editor._schema());
+  assert.ok(names().includes('"full_screen"'));
+  assert.equal(names().includes("full_screen_idle_seconds"), false);
+  editor._config = { ...editor._config, full_screen: true };
+  assert.ok(names().includes("full_screen_idle_seconds"));
+  let written = null;
+  editor.dispatchEvent = (event) => { written = event.detail.config; };
+  const save = (value) => editor._valueChanged({ stopPropagation() {}, detail: { value: { entity: "camera.test", ...value } } });
+  save({ full_screen: true, full_screen_idle_seconds: 10 });
+  assert.equal(written.full_screen, true);
+  assert.equal(written.full_screen_idle_seconds, undefined);
+  save({ full_screen: true, full_screen_idle_seconds: 45 });
+  assert.equal(written.full_screen_idle_seconds, 45);
+  save({ full_screen: false, full_screen_idle_seconds: 45 });
+  assert.equal(written.full_screen, undefined);
+  assert.equal(written.full_screen_idle_seconds, undefined);
+});

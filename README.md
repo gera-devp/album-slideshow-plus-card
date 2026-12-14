@@ -25,6 +25,7 @@ and the card is `custom:album-slideshow-plus-card`. Upstream docs in
 | **Story mode**: after a random photo, the next few shots from the same outing, in order | Integration | Immich Kiosk discussion #596 (batch/context grouping) |
 | **Sleep schedule**: hold the slideshow overnight; the card goes black or dim with a faint clock | Integration + card | Immich Kiosk `sleep_start`/`sleep_end`, photo-frame on/off times |
 | Show new photo / Show memory / Mark all as seen buttons and actions | Integration | Loop "until dismissed" |
+| **Full screen**: the photo covers the dashboard header and sidebar on its view; point at or tap the top edge to bring them back, and they hide again after a few seconds | Card | Photo-frame apps; HA kiosk-mode / Browser Mod header hiding (without auto-reveal) |
 | **Transitions**: 16 effects, chosen on the card or from a **Transition** dropdown on the device (so a dashboard or automation can change it); Random can be limited to the effects you like | Card + integration | Pix-Star / Aura transition choice, WallPanel `image_animation_*` |
 | **Ken Burns** slow zoom and pan during each slide | Card | WallPanel `image_animation_ken_burns`, Immich Kiosk `image_effect`, ImmichFrame ImageZoom/ImagePan |
 | **Progress bar** for time left on the slide | Card | Immich Kiosk `show_progress_bar`, WallPanel |
@@ -231,6 +232,35 @@ setting** in the editor) to follow the device. Blur dissolve and Flip are
 the heaviest effects on very low-power screens; Fade and the wipes are the
 lightest.
 
+## Full screen
+
+Turn on **Full screen** under **Appearance** in the card editor (or
+`full_screen: true` in YAML) and the photo fills the browser window on that
+view, over the dashboard's header and sidebar. Other views keep their bar,
+and no theme or other plugin is needed.
+
+* **Bring the header back:** point the mouse at the top edge, or tap the top
+  edge (the top 15 % of the screen). A tap there only brings the header
+  back; it can't land on a tab or open anything underneath. A key press
+  brings it back too.
+* **Hide it again:** after **Cover the header again after** seconds (default
+  10) without touching the screen, the photo covers the header again.
+* **Editing:** full screen switches off while the dashboard is in edit mode
+  and in the card editor's preview, so you can always reach the editor.
+* Leaving the view (a tab, the sidebar or a link) ends full screen; coming
+  back starts it again.
+
+```yaml
+full_screen: true
+full_screen_idle_seconds: 10   # 2-600
+```
+
+The card goes into the browser's top layer (a popover), so Home
+Assistant's header and sidebar can't end up above it, whatever their
+layout. Browsers without popover support (older than Chrome 114, Safari 17
+or Firefox 125) get a fixed overlay instead, which may sit under parts of
+the dashboard.
+
 ## Card options added
 
 ```yaml
@@ -238,6 +268,7 @@ type: custom:album-slideshow-plus-card
 entity: camera.album_slideshow_plus_kj_photos
 transition: auto         # follow the device's Transition (see above)
 aspect_ratio: 16/9
+full_screen: false       # see Full screen above
 motion: ken_burns        # none | ken_burns
 motion_zoom: 1.15        # 1.02 - 1.5
 progress_bar: bottom     # none | top | bottom
